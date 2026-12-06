@@ -11,6 +11,8 @@ usage() {
 Usage: ./install.sh [OPTIONS]
 
   --no-env             Do not write ~/.config/environment.d/90-easysur-qt.conf
+  --native-wayland     Do not force QT_QPA_PLATFORM=xcb (default is global X11)
+  --no-x11-global      Alias for --native-wayland
   --no-qt5             Skip the qt5ct profile
   --with-autostart     Install an XDG autostart entry that syncs Light/Dark
   --with-blur          Enable the Gala X11 blur daemon and its autostart
@@ -26,6 +28,7 @@ EOF
 }
 
 want_env=1
+want_x11_global=1
 want_qt5=1
 want_autostart=0
 want_blur=0
@@ -34,6 +37,7 @@ theme_opt="auto"
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-env) want_env=0 ;;
+    --native-wayland|--no-x11-global) want_x11_global=0 ;;
     --no-qt5) want_qt5=0 ;;
     --with-autostart) want_autostart=1 ;;
     --with-blur) want_blur=1 ;;
@@ -194,8 +198,16 @@ if [ "$want_env" -eq 1 ]; then
     if qqc2_available; then
       echo "QT_QUICK_CONTROLS_STYLE=org.kde.desktop"
     fi
+    if [ "$want_x11_global" -eq 1 ]; then
+      echo "QT_QPA_PLATFORM=xcb"
+    fi
   } > "$ENV_FILE"
   record_installed "$ENV_FILE"
+  if [ "$want_x11_global" -eq 1 ]; then
+    msg "global X11: enabled (all Qt apps; re-login to apply)"
+  else
+    msg "global X11: disabled (native Wayland for Qt apps)"
+  fi
 fi
 
 # --- optional autostart watcher for Light/Dark switching ---

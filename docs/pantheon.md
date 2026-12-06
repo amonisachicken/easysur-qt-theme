@@ -24,7 +24,7 @@ KDE-app layer without hand-tuning.
 | Qt5 apps | OK | `kvantum-qt5` + `qt5ct`; batch `override --qt5` for menu apps |
 | Konsole | OK | Light/Dark profile |
 | Kcalc | OK | Fusion override for its custom keypad |
-| Gala X11 titlebar | OK | `run --x11` / `override` |
+| Gala X11 titlebar | Default | global `QT_QPA_PLATFORM=xcb`; `--native-wayland` opts out |
 | Gala blur | OK | X11 `_MUTTER_HINTS` daemon |
 | Native Wayland titlebar | Adwaita CSD | platform limitation |
 | Accent variants | OK | default + blue/purple/pink/red/orange/yellow/green/grey |
@@ -40,9 +40,20 @@ KDE-app layer without hand-tuning.
 4. `kvantum-qt5` is installed for Qt5 apps.
 5. `~/.local/bin` is in PATH (or run `eval "$(easysur-qt env)"` in the shell).
 6. `easysur-qt doctor` has no warnings.
-7. Log out/in after installing (`environment.d`), or use `easysur-qt run`.
-8. Qt5 menu apps: `easysur-qt override --qt5`; rerun after installing new Qt5 apps.
-9. KDE apps: `easysur-qt override --kde`; new KDE apps need it again.
+7. Log out/in after installing (`environment.d`); global X11 is the default.
+8. If you need native Wayland, install with `--native-wayland` or run
+   `easysur-qt x11-global disable`, then use `run --wayland` for exceptions.
+9. Qt5 menu apps normally work via global X11; `override --qt5` is only needed
+   for plugin-based exceptions.
+10. KDE apps normally work via global X11; `override --kde` is only for
+    exceptions.
+
+## Display scaling caveat
+
+Global X11 cannot per-monitor fractional-scale. `easysur-qt doctor` warns for
+multiple monitors, text scaling, the Mutter fractional-scaling feature, or
+non-1.0 scales in `monitors.xml`. On such a setup use `--native-wayland` or
+`run --wayland` for affected apps.
 
 ## Verification
 

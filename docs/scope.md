@@ -23,9 +23,8 @@ This is a Qt-layer companion to EasySur GTK, not a standalone desktop theme.
 - Content styling: Kvantum, qt6ct/qt5ct palettes, accents, Nord/solid modes,
   `kdeglobals`, icon theme, fonts, GTK file dialogs, Konsole profile,
   Kcalc/Krita-specific handling.
-- Pantheon window integration: Gala X11/XWayland server-side frames via EasySur's
-  Metacity assets; per-app or batch X11 overrides where the gradient titlebar
-  matters.
+- Pantheon window integration: global X11 by default, so Gala draws EasySur
+  server-side frames for all Qt apps; per-app overrides remain for exceptions.
 - Gala-only real background blur via `_MUTTER_HINTS`.
 - Light/Dark switching, accent, Nord, solid, and GTK theme/icon synchronization.
 - Installer, uninstaller, backups, CLI (`easysur-qt`).
@@ -40,9 +39,10 @@ This is a Qt-layer companion to EasySur GTK, not a standalone desktop theme.
 
 ## Policies
 
-- **Titlebar**: Pantheon X11 gets EasySur frames through Gala; Pantheon native
-  Wayland keeps Qt Adwaita CSD. On GNOME, accept Adwaita frames/CSD and only
-  promise content consistency.
+- **Titlebar**: Pantheon defaults to **global X11** so Gala draws EasySur frames
+  for all Qt apps; `--native-wayland` and `run --wayland` are explicit
+  exceptions. On GNOME, accept Adwaita frames/CSD and only promise content
+  consistency. Global X11 + fractional/mixed-DPI setups get a doctor warning.
 - **Blur**: Gala only. GNOME/Mutter has no equivalent request; no fake frosted
   fallback.
 - **KDE apps**: treated as Qt applications. Their `kdeglobals`, KStyleManager,

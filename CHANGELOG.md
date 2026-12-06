@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.0
+
+- **Global X11 is now the default**: `install.sh` writes
+  `QT_QPA_PLATFORM=xcb`, so all Qt6/Qt5/KDE apps get EasySur X11 frames
+  without per-app overrides. `--native-wayland` / `--no-x11-global` opts out.
+- Added `run --wayland` and `wayland` shorthand for per-app Wayland
+  exceptions; `--x11`/`--wayland` are mutually exclusive.
+- `doctor` now reports global-X11 state and display scaling, and warns when
+  global X11 meets multiple monitors, text scaling, Mutter fractional scaling
+  or non-1.0 scales in `monitors.xml`.
+- `override --kde` / `override --qt5` are now exception tools, not the default
+  installation path.
+
 ## 0.7.0
 
 - Added **Nord** scheme: Nord base colours, Nord accent palette and Kvantum

@@ -100,6 +100,11 @@ gala_available() {
   [ "$(detect_de)" = pantheon ] && have_cmd pgrep && pgrep -x gala >/dev/null 2>&1
 }
 
+x11_global_enabled() {
+  [ -f "$CONFIG_HOME/environment.d/90-easysur-qt.conf" ] && \
+    grep -qx 'QT_QPA_PLATFORM=xcb' "$CONFIG_HOME/environment.d/90-easysur-qt.conf"
+}
+
 usage() {
   cat <<EOF
 EasySur-Qt $VERSION
@@ -113,9 +118,10 @@ Usage: easysur-qt <command> [options]
   solid on|off              Toggle opaque (solid) window/menu mode
   status                    Show the active variant and config paths
   doctor                    Check dependencies and activation
-  run [--qt5] [--x11] [--style STYLE] -- CMD [ARGS...]
-                            Launch a Qt app with the right environment
+  run [--qt5] [--x11|--wayland] [--style STYLE] -- CMD [ARGS...]
+                            Launch a Qt app (global X11 by default; --wayland opts out)
   x11 CMD [ARGS...]         Shorthand for: run --x11 -- CMD
+  wayland CMD [ARGS...]     Shorthand for: run --wayland -- CMD
   override APP|FILE [--qt5] [--style STYLE] [--remove]
                             Per-app X11 launcher (Pantheon: EasySur frame; GNOME: Adwaita)
   override --kde [--style STYLE]
@@ -124,7 +130,8 @@ Usage: easysur-qt <command> [options]
                             X11 launchers for detected native Qt5 apps
   override --remove --qt5   Remove all Qt5 desktop overrides
   override --remove --kde   Remove all EasySur KDE desktop overrides
-  env [--qt5] [--x11]       Print exports for the current shell
+  env [--qt5] [--x11|--wayland]
+                            Print exports for the current shell
   autostart enable|disable  Install/remove the Light/Dark watcher
   watch                     Watch gsettings and run sync on changes
   blur enable|disable       Start/stop Gala X11 blur for Qt windows
@@ -353,7 +360,7 @@ sync_variant() {
 }
 
 print_status() {
-  local variant kv6 env_state x11_state
+  local variant kv6 env_state
   variant="$(current_variant)"
   kv6="$(qt_get "$KVANTUM_CONF" General theme 2>/dev/null || true)"
   [ -f "$CONFIG_HOME/environment.d/90-easysur-qt.conf" ] && env_state="installed" || env_state="missing"
@@ -377,7 +384,7 @@ print_status() {
   else
     printf '  blur:         stopped\n'
   fi
-  if [ -f "$CONFIG_HOME/environment.d/90-easysur-qt.conf" ] && grep -qx 'QT_QPA_PLATFORM=xcb' "$CONFIG_HOME/environment.d/90-easysur-qt.conf"; then
+  if x11_global_enabled; then
     printf '  global X11:   enabled (after re-login)\n'
   else
     printf '  global X11:   disabled\n'
@@ -386,6 +393,7 @@ print_status() {
 
 check_doctor() {
   local critical=0 gtk_theme="" icon_theme="" path_ok=no blur_state
+  local display_count=1 scale_factor="" mutter_features="" scale_warn=""
   printf 'EasySur-Qt %s doctor\n' "$VERSION"
   for item in \
     "qt6ct|$(qt6ct_available && echo yes || echo no)" \
@@ -405,6 +413,26 @@ check_doctor() {
   if have_cmd gsettings; then
     gtk_theme="$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null | tr -d "'" || true)"
     icon_theme="$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'" || true)"
+    scale_factor="$(gsettings get org.gnome.desktop.interface text-scaling-factor 2>/dev/null | tr -d "'" || true)"
+    mutter_features="$(gsettings get org.gnome.mutter experimental-features 2>/dev/null || true)"
+  fi
+  if have_cmd xrandr; then
+    display_count="$(xrandr --listmonitors 2>/dev/null | awk '/Monitors:/{print $2; exit}')"
+  fi
+  [ -n "$display_count" ] || display_count=1
+  if [ "${display_count:-1}" -gt 1 ]; then
+    scale_warn="multiple monitors"
+  fi
+  case "$scale_factor" in
+    ""|1|1.0|1.00) ;;
+    *) scale_warn="${scale_warn:+$scale_warn; }text scale $scale_factor" ;;
+  esac
+  case "$mutter_features" in
+    *scale-monitor-framebuffer*) scale_warn="${scale_warn:+$scale_warn; }fractional scaling experimental feature" ;;
+  esac
+  if [ -f "$CONFIG_HOME/monitors.xml" ] && \
+     grep -Eq '<scale>(1\.[1-9][0-9]*|[2-9][0-9]*(\.[0-9]+)?)</scale>' "$CONFIG_HOME/monitors.xml"; then
+    scale_warn="${scale_warn:+$scale_warn; }monitor scale in monitors.xml"
   fi
   case ":$PATH:" in
     *":$HOME/.local/bin:"*) path_ok=yes ;;
@@ -419,6 +447,8 @@ check_doctor() {
   printf '  %-26s %s\n' "Konsole" "$(have_cmd konsole && echo yes || echo no)"
   printf '  %-26s %s\n' "~/.local/bin in PATH" "$path_ok"
   printf '  %-26s %s\n' "Gala blur" "$blur_state"
+  printf '  %-26s %s\n' "global X11" "$(x11_global_enabled && echo enabled || echo disabled)"
+  printf '  %-26s %s\n' "display" "${display_count} monitor(s), text scale ${scale_factor:-unknown}"
   printf '\n'
 
   case "$gtk_theme" in
@@ -431,17 +461,21 @@ check_doctor() {
   esac
   kvantum5_available || warn "Kvantum Qt5 missing; Qt5 apps (e.g. VLC) fall back to Fusion controls."
   [ "$path_ok" = yes ] || warn "~/.local/bin is not in PATH; use the absolute path or add it to PATH."
+  if x11_global_enabled && [ -n "$scale_warn" ]; then
+    warn "global X11 + $scale_warn: X11 cannot per-monitor fractional-scale; use --native-wayland or run --wayland for affected apps."
+  fi
 
   print_status
   return "$critical"
 }
 
 launch() {
-  local use_qt5=0 use_x11=0 style=""
+  local use_qt5=0 use_x11=0 use_wayland=0 style=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --qt5) use_qt5=1; shift ;;
       --x11) use_x11=1; shift ;;
+      --wayland) use_wayland=1; shift ;;
       --style) shift; style="${1:-}"; [ -n "$style" ] || die "run: --style needs a value"; shift ;;
       --) shift; break ;;
       -h|--help) usage; exit 0 ;;
@@ -449,6 +483,12 @@ launch() {
     esac
   done
   [ $# -gt 0 ] || die "run: missing command (try: easysur-qt run --x11 <app>)"
+  if [ "$use_x11" -eq 1 ] && [ "$use_wayland" -eq 1 ]; then
+    die "run: --x11 and --wayland are mutually exclusive"
+  fi
+  if [ "$use_x11" -eq 0 ] && [ "$use_wayland" -eq 0 ] && x11_global_enabled; then
+    use_x11=1
+  fi
 
   local -a envs=()
   if [ "$use_qt5" -eq 1 ]; then
@@ -461,6 +501,8 @@ launch() {
   fi
   if [ "$use_x11" -eq 1 ]; then
     envs+=("QT_QPA_PLATFORM=xcb")
+  elif [ "$use_wayland" -eq 1 ]; then
+    envs+=("QT_QPA_PLATFORM=wayland")
   fi
   if [ -n "$style" ]; then
     envs+=("QT_STYLE_OVERRIDE=$style")
@@ -470,16 +512,20 @@ launch() {
 }
 
 print_env() {
-  local use_qt5=0 use_x11=0
+  local use_qt5=0 use_x11=0 use_wayland=0
   echo 'export PATH="$HOME/.local/bin:$PATH"' 
   while [ $# -gt 0 ]; do
     case "$1" in
       --qt5) use_qt5=1 ;;
       --x11) use_x11=1 ;;
+      --wayland) use_wayland=1 ;;
       *) die "env: unknown option $1" ;;
     esac
     shift
   done
+  if [ "$use_x11" -eq 1 ] && [ "$use_wayland" -eq 1 ]; then
+    die "env: --x11 and --wayland are mutually exclusive"
+  fi
   if [ "$use_qt5" -eq 1 ]; then
     echo 'export QT_QPA_PLATFORMTHEME=qt5ct'
   else
@@ -489,6 +535,10 @@ print_env() {
     fi
   fi
   if [ "$use_x11" -eq 1 ]; then
+    echo 'export QT_QPA_PLATFORM=xcb'
+  elif [ "$use_wayland" -eq 1 ]; then
+    echo 'export QT_QPA_PLATFORM=wayland'
+  elif x11_global_enabled; then
     echo 'export QT_QPA_PLATFORM=xcb'
   fi
   echo 'unset QT_STYLE_OVERRIDE'
@@ -784,7 +834,7 @@ x11_global() {
       msg "global X11 disabled; re-login to return to native Wayland"
       ;;
     status)
-      if [ -f "$file" ] && grep -qx 'QT_QPA_PLATFORM=xcb' "$file"; then
+      if x11_global_enabled; then
         echo "global X11: enabled"
       else
         echo "global X11: disabled"
@@ -930,6 +980,7 @@ case "$cmd" in
   doctor) check_doctor ;;
   run) launch "$@" ;;
   x11) launch --x11 -- "$@" ;;
+  wayland) launch --wayland -- "$@" ;;
   override|desktop-override) override_desktop "$@" ;;
   env) print_env "$@" ;;
   autostart) autostart "$@" ;;

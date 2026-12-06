@@ -35,18 +35,20 @@ X11 和 Wayland 窗口边框都是 Adwaita，不承诺 EasySur 标题栏。
   并沿用当前 Qt 字体设置。
 - **Qt Quick / QML**：通过 `qqc2-desktop-style` 让标准 QML 控件跟随 Kvantum；
   用 `kdeglobals` 让 Kirigami 的浅色/深色文字保持可读。
-- **可选 X11 保真标题栏（Pantheon）**：`easysur-qt run --x11 <app>` 让 Gala 用 EasySur
-  的 Metacity/xfwm4 主题画渐变标题栏。GNOME 51 的 X11 边框由 Mutter 的 Adwaita
-  实现，不接受 Metacity 主题；GNOME 下接受 Adwaita 边框/CSD，只保证内容一致。
+- **全局 X11（默认）**：安装后所有 Qt6/Qt5/KDE 应用走 XWayland，由 Gala 用 EasySur
+  的 Metacity 主题画渐变标题栏，不需要逐应用 override。`./install.sh --native-wayland`
+  或 `easysur-qt x11-global disable` 可退回原生 Wayland。
+- **Wayland 例外**：`easysur-qt run --wayland <app>` / `easysur-qt wayland <app>`
+  给需要原生 Wayland 的应用单独放行。GNOME 51 的 X11 边框是 Adwaita，不接受
+  Metacity 主题；GNOME 下只保证内容一致。
 - **Light/Dark 切换**：`easysur-qt light|dark|sync|toggle`；可选的 gsettings 监听。
 - **强调色**：`default/blue/purple/pink/red/orange/yellow/green/grey`，同时切换
   Kvantum、qt6ct/qt5ct 和 KDE 配色；Light/Dark 会保留当前强调色。
 - **Nord / solid**：`easysur-qt scheme nord` 切换到 GTK Nord 调色板；
   `easysur-qt solid on` 使用不透明 Kvantum 变体。
 - **安装/卸载可回滚**：首次安装保存原始配置，卸载时恢复。
-- **单应用 / KDE 批量 X11 override**：`easysur-qt override kcalc` 给单个应用生成桌面
-  启动项；`easysur-qt override --kde` 给所有 `org.kde.*` 应用批量加 X11 启动项。
-  Pantheon 上这些 X11 窗口由 Gala 画 EasySur 边框；GNOME 51 上仍是 Adwaita 边框。
+- **单应用 X11 override（例外）**：全局 X11 后通常不需要；`override` 仅用于个别
+  需要特殊 `QT_QPA_PLATFORM`/`QT_STYLE_OVERRIDE` 的应用。
 - **KDE 集成**：`kdeglobals` 写入 Kvantum 控件风格、EasySur 配色和 WhiteSur 图标主题；
   Konsole 附带 Light/Dark 配色方案。
 - **Gala 模糊**：X11/XWayland 的 Qt 窗口通过 `_MUTTER_HINTS` 请求 Gala 对透明区域
@@ -119,6 +121,8 @@ cd easysur-qt
 ```bash
 ./install.sh --theme light        # 强制浅色
 ./install.sh --theme dark         # 强制深色
+./install.sh --native-wayland     # 不强制 X11，Qt 应用走原生 Wayland
+./install.sh --no-x11-global      # 同上（别名）
 ./install.sh --no-env             # 不写 environment.d，只安装文件
 ./install.sh --no-qt5             # 不安装 Qt5 配置
 ./install.sh --with-autostart     # 登录时自动同步 GTK 的 Light/Dark
@@ -135,6 +139,7 @@ cd easysur-qt
 ~/.config/kdeglobals                 # [Colors:*] 与 ColorScheme
 ~/.local/bin/easysur-qt
 ~/.config/environment.d/90-easysur-qt.conf
+  # 默认包含 QT_QPA_PLATFORM=xcb（全局 X11）
 ```
 
 第一次安装会备份原有的 `qt6ct.conf`、`qt5ct.conf`、`kdeglobals`、`kvantum.kvconfig`，
@@ -146,8 +151,10 @@ cd easysur-qt
 # 当前会话立即生效（新开的 Qt 应用）
 eval "$(easysur-qt env)"
 
-# 或者注销/重新登录，让 environment.d 生效
+# 全局 X11 的 environment.d 需要注销/重新登录才生效
 easysur-qt status
+# 不想全局 X11：
+easysur-qt x11-global disable
 ```
 
 > 如果 `~/.local/bin` 不在 `PATH`，可以 `eval "$(easysur-qt env)"`，或用绝对路径
@@ -163,19 +170,22 @@ easysur-qt toggle
 easysur-qt sync                         # 跟随当前 GTK 桌面（Pantheon/GNOME）的主题
 easysur-qt doctor                       # 检查依赖/激活链路
 
-easysur-qt run --x11 gwenview           # 完整 EasySur 标题栏（X11）
-easysur-qt run --qt5 qbittorrent        # Qt5 应用
-easysur-qt run --qt5 --x11 qbittorrent  # Qt5 + X11
+easysur-qt run --wayland gwenview        # 例外：这个应用走原生 Wayland
+easysur-qt wayland gwenview              # 同上，简写
+easysur-qt run --qt5 qbittorrent         # Qt5 应用（默认 X11）
+easysur-qt run --qt5 --wayland qbittorrent
 easysur-qt run --x11 --style Fusion kcalc   # 强制某个风格
-easysur-qt override kcalc --style Fusion    # 给桌面菜单里的 kcalc 加 X11/Fusion
-easysur-qt override --kde                   # 所有 KDE 应用加 X11 启动项
-easysur-qt override --kde --style Fusion    # 所有 KDE 应用用 Fusion 控件
-easysur-qt override --remove --kde          # 撤销所有 KDE override
-easysur-qt override --remove kcalc          # 撤销单个 override
+easysur-qt x11-global status             # 全局 X11 开关状态
+easysur-qt x11-global disable            # 退回原生 Wayland（重登生效）
+easysur-qt x11-global enable             # 重新启用全局 X11（重登生效）
+easysur-qt override kcalc --style Fusion    # 例外：单应用 override
+easysur-qt override --kde                   # 例外：KDE 批量 override（全局 X11 下多余）
+easysur-qt override --remove --kde
+easysur-qt override --remove kcalc
 easysur-qt blur enable                     # 启动模糊守护进程 + 自启动（仅 Gala）
 easysur-qt blur status
-easysur-qt blur disable                    # 停止并撤销自启动
-easysur-qt env --x11                    # 给当前 shell 打印 export
+easysur-qt blur disable
+easysur-qt env --wayland                 # 给当前 shell 打印 export
 ```
 
 **切换 Light/Dark 后要重启正在运行的 Qt 应用。** Qt 不会在运行时重新加载 QSS/SVG。
@@ -197,9 +207,9 @@ GTK/Metacity 主题，所以 **切换 GTK Light/Dark 后，标题栏要重新登
 
 | 模式 | 标题栏 | 命令 | 代价 |
 |:--|:--|:--|:--|
-| Pantheon Wayland（默认） | Qt 自绘 Adwaita CSD，平面浅灰 | 正常启动 | Kvantum 管不到，标题栏不是 EasySur 渐变 |
-| Pantheon X11 / XWayland | Gala 使用 EasySur 的 GTK/Metacity 主题绘制 | `run --x11` | 失去原生 Wayland（分数缩放、部分手势/屏幕共享等） |
-| GNOME Wayland（默认） | Qt 自绘 Adwaita CSD | 正常启动 | 标题栏是 Adwaita，不是 EasySur |
+| Pantheon 默认（全局 X11） | Gala 使用 EasySur 的 GTK/Metacity 主题绘制 | 安装后重登，或 `run --x11` | 失去原生 Wayland（分数缩放、部分手势/屏幕共享等） |
+| Pantheon 原生 Wayland（例外） | Qt 自绘 Adwaita CSD，平面浅灰 | `--native-wayland` / `run --wayland` | 标题栏不是 EasySur 渐变 |
+| GNOME Wayland | Qt 自绘 Adwaita CSD | 正常启动 | 标题栏是 Adwaita，不是 EasySur |
 | GNOME X11 / XWayland | Mutter 51 的 X11 边框也是 Adwaita；实测 `wm.preferences theme` 不生效 | 正常启动或 `run --x11` | 没有 EasySur 边框；X11 只用于兼容 |
 
 原因：GTK 桌面的 Wayland 没有让 Qt 使用服务器端装饰的通用机制，Kvantum 只画窗口内容，
@@ -207,8 +217,12 @@ GTK/Metacity 主题，所以 **切换 GTK Light/Dark 后，标题栏要重新登
 Adwaita 画 X11 边框，且不读取 Metacity 主题设置，所以 GNOME 下不能得到 EasySur
 渐变标题栏。这是 GNOME 51 的平台限制，不是 Qt 主题能补的。
 
-在 Pantheon 上，如果某个应用需要完整标题栏，推荐只对那个应用使用 `--x11`，
-不要全局强制；GNOME 下 `--x11` 不会带来 EasySur 标题栏。
+Pantheon 上默认就是全局 X11，因此不需要再逐应用配置标题栏；只有需要原生
+Wayland 的应用才用 `--wayland`。GNOME 下 `--x11` 不会带来 EasySur 标题栏。
+
+> **分数缩放/多显示器注意**：X11 不支持逐显示器分数缩放。如果你的 Pantheon
+> 使用 125%/150% 缩放或多屏不同缩放，建议 `--native-wayland`，或只对少数
+> 需要标题栏的应用用 `run --x11`。`easysur-qt doctor` 会给出警告。
 
 给桌面启动器加 X11 模式，可把 `Exec=` 改成：
 
@@ -305,8 +319,8 @@ EasySur-Qt 对 KDE 应用的覆盖分四层：
 2. **图标**：写入 `[Icons] Theme=...`；浅色用当前 GTK 图标主题（默认
    `WhiteSur-light`），深色在 WhiteSur 系列下切到 `WhiteSur-dark`。WhiteSur 图标
    主题继承 `hicolor,breeze`，缺图标会回退。
-3. **标题栏**：`easysur-qt override --kde` 给所有 `org.kde.*` 桌面文件生成 X11
-   启动项，让 GTK 窗口管理器画 EasySur 标题栏。新装 KDE 应用后再跑一次即可。
+3. **标题栏**：默认全局 X11，KDE 应用启动后由 Gala 画 EasySur 标题栏；不需要
+   再跑 `override --kde`。该命令保留给例外应用。
 4. **Konsole**：安装时自动装 `EasySur.profile` / `EasySurDark.profile` 及配色方案，
    并把 Konsole 默认 profile 指向它们；Light/Dark 切换会同步更新。
 
@@ -365,14 +379,9 @@ easysur-qt blur disable    # 停止并清除已有的 blur hint
 - **只对 Gala 生效**。Gala 8.6 有 `_MUTTER_HINTS` 的 BlurManager；GNOME/Mutter、
   XFCE/xfwm4、Cinnamon/Muffin 没有等价物，所以本主题不承诺这些桌面上的窗口模糊。
 - **只对 X11/XWayland 的 Qt 窗口生效**。原生 Wayland 的 Qt 窗口没有对应的 Qt API；
-  需要模糊时用 `easysur-qt run --x11 <app>`，或给 KDE 应用跑 `override --kde`。
-- 如果希望**所有** Qt 应用都走 X11（同时获得模糊和 EasySur 标题栏），可以：
-  ```bash
-  easysur-qt x11-global enable
-  # 注销/重新登录后生效；会失去原生 Wayland 的分数缩放等特性
-  easysur-qt x11-global disable
-  ```
-  KDE 应用已经由 `override --kde` 固定为 X11，不受这个全局开关影响。
+  默认全局 X11 后，所有 Qt 窗口都能用上模糊。
+- 默认安装已经启用全局 X11；如果改用 `--native-wayland` 或
+  `easysur-qt x11-global disable`，就只会剩下原生 Wayland 的 Qt 窗口，没有模糊。
 - 守护进程只处理进程映射里含 `libQt6`/`libQt5`/`libKF6`/`libKF5` 的窗口；不碰
   GTK/终端等其他 X11 窗口。
 - 模糊的是窗口**后面**的背景；窗口本身不透明的地方看不到效果，透明菜单/弹窗/
@@ -388,21 +397,22 @@ easysur-qt blur disable    # 停止并清除已有的 blur hint
   可以补。
 - 深色复选框/单选框的对比度经过调色，但不保证与 GTK 完全一致。
 - 使用自定义 QSS/自绘控件的应用（如 OBS、VLC 的部分窗口、Krita）只会部分跟随。
-- KDE 应用的标题栏要跑 `easysur-qt override --kde` 才会走 X11；原生 Wayland 下仍是
-  Qt Adwaita CSD。批量 override 会让这些 KDE 应用失去原生 Wayland（分数缩放等）。
+- KDE 应用默认也走全局 X11，不需要再跑 `override --kde`；这个命令只保留给例外。
   只有 Pantheon 的 Gala 会用 EasySur 画 X11 边框；GNOME 51 的 X11 边框仍是
   Adwaita。
+- **分数缩放/多屏不同缩放**：全局 X11 不支持逐显示器分数缩放；`doctor` 会警告。
+  这类机器建议 `--native-wayland`，或只对需要标题栏的应用用 `run --x11`。
 - Smb4K 等 KDE header 区域的灰底来自应用自己的 KDE 部件；不影响主体配色。
 - 深色下个别 KDE symbolic 图标（例如 Gwenview 的空视图工具栏）仍可能走 Breeze
   fallback，对比度取决于窗口是否 active；主体文字和控件不受影响。
-- 新装 KDE 应用后，需要重新跑一次 `easysur-qt override --kde` 才会自动加 X11
-  标题栏；也可以只用 `easysur-qt run --x11 <app>`。
+- 新装 KDE 应用默认就会走全局 X11，不需要额外 override；例外应用才用
+  `run --x11` / `run --wayland`。
 - 模糊只覆盖 X11/XWayland Qt 窗口；原生 Wayland Qt 应用没有模糊，除非写 Wayland
   背景效果插件。
 - 全局 X11 模糊会让 Gala 为每个 Qt 窗口创建 blur actor；如果 GPU 占用明显，用
   `easysur-qt blur disable` 关闭，或只对个别应用用 `run --x11`。
-- `x11-global enable` 是全局取舍：所有 Qt 应用失去原生 Wayland；不建议和需要
-  Wayland 屏幕共享/分数缩放的应用混用。
+- 全局 X11 是默认：所有 Qt 应用失去原生 Wayland。需要 Wayland 屏幕共享/分数
+  缩放时用 `--native-wayland`，或只对相关应用 `run --wayland`。
 - Flatpak / Snap / AppImage 明确不在范围内；只覆盖原生发行版包。
 - Qt 侧已带 9 种强调色 + Nord + solid；GTK 主题的 Nord/强调色不会自动同步。
 - solid 只关闭 Kvantum 的半透明；Gala blur 守护进程仍可运行，但不透明窗口看不到
