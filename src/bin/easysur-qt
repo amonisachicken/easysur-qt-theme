@@ -1,0 +1,874 @@
+#!/usr/bin/env bash
+# EasySur-Qt control tool: switch variants, sync with Pantheon, launch apps.
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+STATE_DIR="${EASYSUR_QT_STATE:-$DATA_HOME/easysur-qt}"
+
+# Running straight from the checkout (src/bin/easysur-qt) is useful for tests.
+if [ ! -f "$STATE_DIR/qtconfig.py" ]; then
+  maybe_root="$(cd "$(dirname "$SELF")/../.." 2>/dev/null && pwd || true)"
+  if [ -n "$maybe_root" ] && [ -f "$maybe_root/libs/qtconfig.py" ]; then
+    QT_CONFIG="$maybe_root/libs/qtconfig.py"
+  else
+    QT_CONFIG="$STATE_DIR/qtconfig.py"
+  fi
+else
+  QT_CONFIG="$STATE_DIR/qtconfig.py"
+fi
+KDEGLOBALS_TOOL="$STATE_DIR/kdeglobals.py"
+if [ ! -f "$KDEGLOBALS_TOOL" ]; then
+  maybe_tool="$(cd "$(dirname "$SELF")/../.." 2>/dev/null && pwd || true)/libs/kdeglobals.py"
+  if [ -f "$maybe_tool" ]; then
+    KDEGLOBALS_TOOL="$maybe_tool"
+  fi
+fi
+
+QT6CT_DIR="$CONFIG_HOME/qt6ct"
+QT5CT_DIR="$CONFIG_HOME/qt5ct"
+QT6CT_CONF="$QT6CT_DIR/qt6ct.conf"
+QT5CT_CONF="$QT5CT_DIR/qt5ct.conf"
+KVANTUM_CONF="$CONFIG_HOME/Kvantum/kvantum.kvconfig"
+QT6_PALETTE_LIGHT="$QT6CT_DIR/easysur-light.conf"
+QT6_PALETTE_DARK="$QT6CT_DIR/easysur-dark.conf"
+QT5_PALETTE_LIGHT="$QT5CT_DIR/easysur-light.conf"
+QT5_PALETTE_DARK="$QT5CT_DIR/easysur-dark.conf"
+KDEGLOBALS="$CONFIG_HOME/kdeglobals"
+KONSOLERC="$CONFIG_HOME/konsolerc"
+KONSOLE_DIR="$DATA_HOME/konsole"
+AUTOSTART_FILE="$CONFIG_HOME/autostart/easysur-qt-watch.desktop"
+BLUR_DAEMON="$STATE_DIR/easysur-qt-blur.py"
+BLUR_PID="$STATE_DIR/blur.pid"
+BLUR_LOG="$STATE_DIR/blur.log"
+BLUR_AUTOSTART="$CONFIG_HOME/autostart/easysur-qt-blur.desktop"
+ACCENT_FILE="$STATE_DIR/accent"
+ACCENT_NAMES="default blue purple pink red orange yellow green grey"
+
+VERSION="$(cat "$STATE_DIR/VERSION" 2>/dev/null || echo "dev")"
+
+msg()  { printf '\033[1;34m[easysur-qt]\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[easysur-qt] warning:\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[1;31m[easysur-qt] error:\033[0m %s\n' "$*" >&2; exit 1; }
+
+qt_set() { python3 "$QT_CONFIG" set "$1" "$2" "$3" "$4"; }
+qt_get() { python3 "$QT_CONFIG" get "$1" "$2" "$3"; }
+
+have_cmd() { command -v "$1" >/dev/null 2>&1; }
+qt6ct_available() { have_cmd qt6ct || [ -f /usr/lib/qt6/plugins/platformthemes/libqt6ct.so ]; }
+qt5ct_available() { have_cmd qt5ct || [ -f /usr/lib/qt/plugins/platformthemes/libqt5ct.so ] || [ -f /usr/lib/qt5/plugins/platformthemes/libqt5ct.so ]; }
+kvantum6_available() { [ -f /usr/lib/qt6/plugins/styles/libkvantum.so ] || have_cmd kvantummanager; }
+kvantum5_available() { [ -f /usr/lib/qt/plugins/styles/libkvantum.so ] || [ -f /usr/lib/qt5/plugins/styles/libkvantum.so ]; }
+qqc2_available() { [ -f /usr/lib/qt6/qml/org/kde/desktop/qmldir ]; }
+
+detect_de() {
+  local de="${XDG_CURRENT_DESKTOP:-${DESKTOP_SESSION:-unknown}}"
+  case "${de,,}" in
+    *pantheon*) echo pantheon ;;
+    *gnome*) echo gnome ;;
+    *) echo "$de" ;;
+  esac
+}
+
+compositor_name() {
+  local de
+  de="$(detect_de)"
+  if have_cmd pgrep; then
+    case "$de" in
+      pantheon)
+        if pgrep -x gala >/dev/null 2>&1; then echo gala; return; fi
+        ;;
+      gnome)
+        if pgrep -x gnome-shell >/dev/null 2>&1; then echo mutter; return; fi
+        if pgrep -x mutter >/dev/null 2>&1; then echo mutter; return; fi
+        ;;
+    esac
+    # fallbacks for odd session environments
+    if pgrep -x gala >/dev/null 2>&1; then echo gala; return; fi
+    if pgrep -x gnome-shell >/dev/null 2>&1; then echo mutter; return; fi
+    if pgrep -x cinnamon >/dev/null 2>&1; then echo muffin; return; fi
+    if pgrep -x xfwm4 >/dev/null 2>&1; then echo xfwm4; return; fi
+    if pgrep -x marco >/dev/null 2>&1; then echo marco; return; fi
+  fi
+  echo unknown
+}
+
+gala_available() {
+  [ "$(detect_de)" = pantheon ] && have_cmd pgrep && pgrep -x gala >/dev/null 2>&1
+}
+
+usage() {
+  cat <<EOF
+EasySur-Qt $VERSION
+
+Usage: easysur-qt <command> [options]
+
+  light | dark | toggle     Switch the installed palette/Kvantum variant
+  sync                      Follow the current GTK theme (Light/Dark)
+  accent [NAME]             Switch accent (default/blue/purple/...); status/list
+  status                    Show the active variant and config paths
+  doctor                    Check dependencies and activation
+  run [--qt5] [--x11] [--style STYLE] -- CMD [ARGS...]
+                            Launch a Qt app with the right environment
+  x11 CMD [ARGS...]         Shorthand for: run --x11 -- CMD
+  override APP|FILE [--qt5] [--style STYLE] [--remove]
+                            Per-app X11 launcher (Pantheon: EasySur frame; GNOME: Adwaita)
+  override --kde [--style STYLE]
+                            X11 launchers for all org.kde.* apps (same frame caveat)
+  override --qt5 [--style STYLE]
+                            X11 launchers for detected native Qt5 apps
+  override --remove --qt5   Remove all Qt5 desktop overrides
+  override --remove --kde   Remove all EasySur KDE desktop overrides
+  env [--qt5] [--x11]       Print exports for the current shell
+  autostart enable|disable  Install/remove the Light/Dark watcher
+  watch                     Watch gsettings and run sync on changes
+  blur enable|disable       Start/stop Gala X11 blur for Qt windows
+  x11-global enable|disable Make all Qt apps use X11 (Pantheon: blur + EasySur frame)
+  blur status               Show blur daemon status
+  blur run|start|stop       Foreground/background control
+  uninstall                 Remove EasySur-Qt and restore backups
+  version                   Show the version
+  help                      Show this help
+
+Examples:
+  easysur-qt run --x11 vlc
+  easysur-qt run --qt5 --x11 qbittorrent
+  easysur-qt override kcalc --style Fusion
+  eval "\$(easysur-qt env --x11)"
+EOF
+}
+
+variant_of_palette() {
+  local path="$1"
+  case "$path" in
+    *-dark.conf) echo dark ;;
+    *-light.conf) echo light ;;
+    *) echo unknown ;;
+  esac
+}
+
+current_variant() {
+  local p
+  p="$(qt_get "$QT6CT_CONF" Appearance color_scheme_path 2>/dev/null || true)"
+  variant_of_palette "$p"
+}
+
+current_accent() {
+  local a
+  a="$(cat "$ACCENT_FILE" 2>/dev/null || true)"
+  case "$a" in
+    default|blue|purple|pink|red|orange|yellow|green|grey) printf '%s\n' "$a" ;;
+    *) printf 'default\n' ;;
+  esac
+}
+
+apply_variant() {
+  local variant="$1" p6 p5 theme icon_theme accent suffix scheme_name scheme
+  local base_theme base_scheme
+  accent="$(current_accent)"
+  suffix=""
+  [ "$accent" = default ] || suffix="-$accent"
+  case "$variant" in
+    light)
+      if [ "$accent" = default ]; then
+        p6="$QT6_PALETTE_LIGHT"; p5="$QT5_PALETTE_LIGHT"
+      else
+        p6="$QT6CT_DIR/easysur-${accent}-light.conf"
+        p5="$QT5CT_DIR/easysur-${accent}-light.conf"
+      fi
+      base_theme="EasySur"; base_scheme="EasySur"
+      ;;
+    dark)
+      if [ "$accent" = default ]; then
+        p6="$QT6_PALETTE_DARK"; p5="$QT5_PALETTE_DARK"
+      else
+        p6="$QT6CT_DIR/easysur-${accent}-dark.conf"
+        p5="$QT5CT_DIR/easysur-${accent}-dark.conf"
+      fi
+      base_theme="EasySurDark"; base_scheme="EasySurDark"
+      ;;
+    *) die "unknown variant: $variant" ;;
+  esac
+  theme="${base_theme}${suffix}"
+  scheme_name="${base_scheme}${suffix}"
+  [ -f "$p6" ] || die "palette not installed: $p6 (run ./install.sh first)"
+  [ -f "$QT_CONFIG" ] || die "missing qtconfig.py at $QT_CONFIG"
+
+  mkdir -p "$QT6CT_DIR" "$(dirname "$KVANTUM_CONF")"
+  touch "$QT6CT_CONF"
+  qt_set "$QT6CT_CONF" Appearance color_scheme_path "$p6"
+  qt_set "$QT6CT_CONF" Appearance custom_palette true
+
+  if [ -f "$QT5CT_CONF" ] && [ -f "$p5" ]; then
+    qt_set "$QT5CT_CONF" Appearance color_scheme_path "$p5"
+    qt_set "$QT5CT_CONF" Appearance custom_palette true
+    if kvantum5_available; then
+      qt_set "$QT5CT_CONF" Appearance style kvantum
+    fi
+  fi
+  if kvantum6_available; then
+    qt_set "$QT6CT_CONF" Appearance style kvantum
+  fi
+
+  qt_set "$KVANTUM_CONF" General theme "$theme"
+
+  icon_theme=""
+  if have_cmd gsettings; then
+    icon_theme="$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'" || true)"
+  fi
+  [ -n "$icon_theme" ] || icon_theme="WhiteSur-light"
+  if [ "$variant" = dark ]; then
+    case "$icon_theme" in
+      WhiteSur|WhiteSur-light)
+        if [ -d "$DATA_HOME/icons/WhiteSur-dark" ] || [ -d /usr/share/icons/WhiteSur-dark ]; then
+          icon_theme="WhiteSur-dark"
+        fi
+        ;;
+    esac
+  fi
+  if [ -f "$QT6CT_CONF" ]; then
+    qt_set "$QT6CT_CONF" Appearance icon_theme "$icon_theme"
+  fi
+  if [ -f "$QT5CT_CONF" ]; then
+    qt_set "$QT5CT_CONF" Appearance icon_theme "$icon_theme"
+  fi
+
+  scheme="$DATA_HOME/color-schemes/${scheme_name}.colors"
+  if [ -f "$KONSOLE_DIR/EasySur.profile" ]; then
+    local kprofile="EasySur.profile"
+    [ "$variant" = dark ] && kprofile="EasySurDark.profile"
+    mkdir -p "$CONFIG_HOME"
+    qt_set "$KONSOLERC" "Desktop Entry" DefaultProfile "$kprofile"
+  fi
+  if [ -f "$scheme" ] && [ -f "$KDEGLOBALS_TOOL" ]; then
+    python3 "$KDEGLOBALS_TOOL" "$scheme" "$KDEGLOBALS" "$icon_theme"
+  fi
+  msg "variant: $variant, accent: $accent (Kvantum: $theme)"
+  msg "restart running Qt apps to pick it up"
+}
+
+accent_cmd() {
+  local action="${1:-status}"
+  if [ "$action" = "list" ]; then
+    printf '%s\n' $ACCENT_NAMES
+    return 0
+  fi
+  if [ "$action" = "status" ]; then
+    current_accent
+    return 0
+  fi
+  case " $ACCENT_NAMES " in
+    *" $action "*) ;;
+    *) die "accent: unknown accent '$action' (use: $ACCENT_NAMES)" ;;
+  esac
+  mkdir -p "$STATE_DIR"
+  printf '%s\n' "$action" > "$ACCENT_FILE"
+  local v
+  v="$(current_variant)"
+  [ "$v" = unknown ] && v=light
+  apply_variant "$v"
+}
+
+sync_variant() {
+  if ! have_cmd gsettings; then
+    warn "gsettings not found; keeping $(current_variant)"
+    return 0
+  fi
+  local gtk_theme scheme
+  gtk_theme="$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null | tr -d "'" || true)"
+  scheme="$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null | tr -d "'" || true)"
+  case "$gtk_theme$scheme" in
+    *[Dd]ark*|*dark*) apply_variant dark ;;
+    *) apply_variant light ;;
+  esac
+}
+
+print_status() {
+  local variant kv6 env_state x11_state
+  variant="$(current_variant)"
+  kv6="$(qt_get "$KVANTUM_CONF" General theme 2>/dev/null || true)"
+  [ -f "$CONFIG_HOME/environment.d/90-easysur-qt.conf" ] && env_state="installed" || env_state="missing"
+  printf 'EasySur-Qt %s\n' "$VERSION"
+  printf '  variant:      %s\n' "$variant"
+  printf '  accent:       %s\n' "$(current_accent)"
+  printf '  desktop:      %s (%s, %s)\n' "$(detect_de)" "$(compositor_name)" "${XDG_SESSION_TYPE:-unknown}"
+  printf '  Kvantum:      %s\n' "${kv6:-unknown}"
+  printf '  qt6ct:        %s\n' "$QT6CT_CONF"
+  printf '  qt5ct:        %s\n' "$QT5CT_CONF"
+  printf '  env.d:        %s (%s)\n' "$CONFIG_HOME/environment.d/90-easysur-qt.conf" "$env_state"
+  printf '  session env:  QT_QPA_PLATFORMTHEME=%s\n' "${QT_QPA_PLATFORMTHEME:-<unset>}"
+  printf '  X11 wrapper:  %s run --x11 <app>\n' "$SELF"
+  printf '  Qt5 wrapper:  %s run --qt5 <app>\n' "$SELF"
+  if ! gala_available; then
+    printf '  blur:         n/a (%s; Gala only)\n' "$(compositor_name)"
+  elif blur_running; then
+    printf '  blur:         running (pid %s)\n' "$(cat "$BLUR_PID")"
+  else
+    printf '  blur:         stopped\n'
+  fi
+  if [ -f "$CONFIG_HOME/environment.d/90-easysur-qt.conf" ] && grep -qx 'QT_QPA_PLATFORM=xcb' "$CONFIG_HOME/environment.d/90-easysur-qt.conf"; then
+    printf '  global X11:   enabled (after re-login)\n'
+  else
+    printf '  global X11:   disabled\n'
+  fi
+}
+
+check_doctor() {
+  local critical=0 gtk_theme="" icon_theme="" path_ok=no blur_state
+  printf 'EasySur-Qt %s doctor\n' "$VERSION"
+  for item in \
+    "qt6ct|$(qt6ct_available && echo yes || echo no)" \
+    "qt5ct|$(qt5ct_available && echo yes || echo no)" \
+    "Kvantum Qt6|$(kvantum6_available && echo yes || echo no)" \
+    "Kvantum Qt5|$(kvantum5_available && echo yes || echo no)" \
+    "qqc2-desktop-style|$(qqc2_available && echo yes || echo no)" \
+    "python3|$(have_cmd python3 && echo yes || echo no)" \
+    "gsettings|$(have_cmd gsettings && echo yes || echo no)"; do
+    name="${item%%|*}"; val="${item#*|}"
+    printf '  %-26s %s\n' "$name" "$val"
+    case "$name" in
+      qt6ct|Kvantum*Qt6|python3) [ "$val" = yes ] || critical=1 ;;
+    esac
+  done
+
+  if have_cmd gsettings; then
+    gtk_theme="$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null | tr -d "'" || true)"
+    icon_theme="$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'" || true)"
+  fi
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) path_ok=yes ;;
+  esac
+  if gala_available; then
+    if blur_running; then blur_state="running"; else blur_state="available (daemon stopped)"; fi
+  else
+    blur_state="unsupported (Gala only)"
+  fi
+  printf '  %-26s %s\n' "GTK theme" "${gtk_theme:-unknown}"
+  printf '  %-26s %s\n' "Icon theme" "${icon_theme:-unknown}"
+  printf '  %-26s %s\n' "Konsole" "$(have_cmd konsole && echo yes || echo no)"
+  printf '  %-26s %s\n' "~/.local/bin in PATH" "$path_ok"
+  printf '  %-26s %s\n' "Gala blur" "$blur_state"
+  printf '\n'
+
+  case "$gtk_theme" in
+    EasySur*) ;;
+    *) warn "GTK theme is not EasySur (found: ${gtk_theme:-none}); Qt content will not match the desktop." ;;
+  esac
+  case "$icon_theme" in
+    WhiteSur*) ;;
+    *) warn "icon theme is not WhiteSur (found: ${icon_theme:-none}); KDE app icons may differ." ;;
+  esac
+  kvantum5_available || warn "Kvantum Qt5 missing; Qt5 apps (e.g. VLC) fall back to Fusion controls."
+  [ "$path_ok" = yes ] || warn "~/.local/bin is not in PATH; use the absolute path or add it to PATH."
+
+  print_status
+  return "$critical"
+}
+
+launch() {
+  local use_qt5=0 use_x11=0 style=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --qt5) use_qt5=1; shift ;;
+      --x11) use_x11=1; shift ;;
+      --style) shift; style="${1:-}"; [ -n "$style" ] || die "run: --style needs a value"; shift ;;
+      --) shift; break ;;
+      -h|--help) usage; exit 0 ;;
+      *) break ;;
+    esac
+  done
+  [ $# -gt 0 ] || die "run: missing command (try: easysur-qt run --x11 <app>)"
+
+  local -a envs=()
+  if [ "$use_qt5" -eq 1 ]; then
+    envs+=("QT_QPA_PLATFORMTHEME=qt5ct")
+  else
+    envs+=("QT_QPA_PLATFORMTHEME=qt6ct")
+    if qqc2_available; then
+      envs+=("QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
+    fi
+  fi
+  if [ "$use_x11" -eq 1 ]; then
+    envs+=("QT_QPA_PLATFORM=xcb")
+  fi
+  if [ -n "$style" ]; then
+    envs+=("QT_STYLE_OVERRIDE=$style")
+    exec env "${envs[@]}" "$@"
+  fi
+  exec env -u QT_STYLE_OVERRIDE "${envs[@]}" "$@"
+}
+
+print_env() {
+  local use_qt5=0 use_x11=0
+  echo 'export PATH="$HOME/.local/bin:$PATH"' 
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --qt5) use_qt5=1 ;;
+      --x11) use_x11=1 ;;
+      *) die "env: unknown option $1" ;;
+    esac
+    shift
+  done
+  if [ "$use_qt5" -eq 1 ]; then
+    echo 'export QT_QPA_PLATFORMTHEME=qt5ct'
+  else
+    echo 'export QT_QPA_PLATFORMTHEME=qt6ct'
+    if qqc2_available; then
+      echo 'export QT_QUICK_CONTROLS_STYLE=org.kde.desktop'
+    fi
+  fi
+  if [ "$use_x11" -eq 1 ]; then
+    echo 'export QT_QPA_PLATFORM=xcb'
+  fi
+  echo 'unset QT_STYLE_OVERRIDE'
+}
+
+resolve_desktop() {
+  local target="$1" dirs name dir
+  if [ -f "$target" ]; then
+    printf '%s\n' "$target"
+    return 0
+  fi
+  dirs="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  local IFS=':'
+  for name in "$target.desktop" "org.kde.$target.desktop" "org.gnome.$target.desktop" "org.$target.desktop"; do
+    for dir in $dirs; do
+      if [ -f "$dir/applications/$name" ]; then
+        printf '%s\n' "$dir/applications/$name"
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+
+record_cli_installed() {
+  mkdir -p "$STATE_DIR"
+  local path="$1"
+  if [ ! -f "$STATE_DIR/install-manifest.txt" ] || ! grep -qxF "$path" "$STATE_DIR/install-manifest.txt"; then
+    printf '%s\n' "$path" >> "$STATE_DIR/install-manifest.txt"
+  fi
+}
+
+desktop_exec_command() {
+  local src="$1" exec_line cmd
+  exec_line="$(grep -m1 '^Exec=' "$src" 2>/dev/null | cut -d= -f2- || true)"
+  [ -n "$exec_line" ] || return 1
+  # shellcheck disable=SC2086
+  set -- $exec_line
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      env)
+        shift
+        while [ $# -gt 0 ] && [[ "$1" == *=* ]]; do shift; done
+        ;;
+      sh|bash|flatpak|snap) return 1 ;;
+      -*) shift ;;
+      *) cmd="$1"; break ;;
+    esac
+  done
+  [ -n "${cmd:-}" ] || return 1
+  cmd="${cmd%\"}"; cmd="${cmd#\"}"; cmd="${cmd%\'}"; cmd="${cmd#\'}"
+  command -v "$cmd" 2>/dev/null || { [ -x "$cmd" ] && printf '%s\n' "$cmd"; }
+}
+
+is_qt5_desktop() {
+  local src="$1" cmd
+  cmd="$(desktop_exec_command "$src")" || return 1
+  [ -n "$cmd" ] || return 1
+  ldd "$cmd" 2>/dev/null | grep -q 'libQt5Core\.so'
+}
+
+override_qt5() {
+  local remove="$1" style="$2" count=0
+  local dirs="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" dir src base dest
+  local IFS=':'
+
+  if [ "$remove" -eq 1 ]; then
+    for dest in "$DATA_HOME"/applications/*.desktop; do
+      [ -f "$dest" ] || continue
+      grep -q '^X-EasySur-Qt-Override=true' "$dest" 2>/dev/null || continue
+      grep -q 'QT_QPA_PLATFORMTHEME=qt5ct' "$dest" 2>/dev/null || continue
+      override_desktop --remove "$dest" >/dev/null
+      count=$((count + 1))
+    done
+    msg "removed $count Qt5 desktop override(s)"
+    return 0
+  fi
+
+  for dir in $dirs; do
+    for src in "$dir"/applications/*.desktop; do
+      [ -f "$src" ] || continue
+      grep -q '^NoDisplay=true' "$src" 2>/dev/null && continue
+      grep -q '^X-EasySur-Qt-Override=true' "$src" 2>/dev/null && continue
+      is_qt5_desktop "$src" || continue
+      base="$(basename "$src")"
+      dest="$DATA_HOME/applications/$base"
+      if [ -f "$dest" ] && grep -q '^X-EasySur-Qt-Override=true' "$dest" 2>/dev/null; then
+        msg "keep existing override: $base"
+        continue
+      fi
+      local -a args=("$src" --qt5)
+      [ -n "$style" ] && args+=(--style "$style")
+      override_desktop "${args[@]}"
+      count=$((count + 1))
+    done
+  done
+  msg "created/updated $count Qt5 desktop override(s)"
+}
+
+override_kde() {
+  local remove="$1" use_qt5="$2" style="$3"
+  local dirs="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" dir src base dest count=0
+  local IFS=':'
+
+  if [ "$remove" -eq 1 ]; then
+    for dest in "$DATA_HOME"/applications/org.kde.*.desktop; do
+      [ -f "$dest" ] || continue
+      grep -q '^X-EasySur-Qt-Override=true' "$dest" 2>/dev/null || continue
+      override_desktop --remove "$dest" >/dev/null
+      count=$((count + 1))
+    done
+    msg "removed $count KDE desktop override(s)"
+    return 0
+  fi
+
+  for dir in $dirs; do
+    for src in "$dir"/applications/org.kde.*.desktop; do
+      [ -f "$src" ] || continue
+      grep -q '^X-EasySur-Qt-Override=true' "$src" 2>/dev/null && continue
+      grep -q '^NoDisplay=true' "$src" 2>/dev/null && continue
+      base="$(basename "$src")"
+      dest="$DATA_HOME/applications/$base"
+      if [ -f "$dest" ] && grep -q '^X-EasySur-Qt-Override=true' "$dest" 2>/dev/null; then
+        msg "keep existing override: $base"
+        continue
+      fi
+      local s="$style"
+      if [ -z "$s" ] && [ "$base" = "org.kde.kcalc.desktop" ]; then
+        s="Fusion"
+      fi
+      local -a args=("$src")
+      if [ "$use_qt5" -eq 1 ]; then
+        args+=(--qt5)
+      fi
+      if [ -n "$s" ]; then
+        args+=(--style "$s")
+      fi
+      override_desktop "${args[@]}"
+      count=$((count + 1))
+    done
+  done
+  msg "created/updated $count KDE desktop override(s)"
+}
+
+override_desktop() {
+  local target="" style="" remove=0 use_qt5=0 all_kde=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --remove) remove=1; shift ;;
+      --qt5) use_qt5=1; shift ;;
+      --kde|--all-kde) all_kde=1; shift ;;
+      --style) shift; style="${1:-}"; [ -n "$style" ] || die "override: --style needs a value"; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) target="$1"; shift ;;
+    esac
+  done
+  if [ "$all_kde" -eq 1 ]; then
+    override_kde "$remove" "$use_qt5" "$style"
+    return 0
+  fi
+  if [ -z "$target" ] && [ "$use_qt5" -eq 1 ]; then
+    override_qt5 "$remove" "$style"
+    return 0
+  fi
+  [ -n "$target" ] || die "override: missing app name or .desktop path"
+
+  local src base dest
+  if ! src="$(resolve_desktop "$target")"; then
+    die "override: no desktop file found for '$target'"
+  fi
+  base="$(basename "$src")"
+  dest="$DATA_HOME/applications/$base"
+
+  local backup_dir="$STATE_DIR/overrides"
+  local backup="$backup_dir/$base"
+
+  if [ "$remove" -eq 1 ]; then
+    if [ -f "$backup" ]; then
+      mkdir -p "$(dirname "$dest")"
+      cp -a "$backup" "$dest"
+      rm -f "$backup"
+      msg "restored original desktop file: $dest"
+    else
+      rm -f "$dest"
+      msg "removed desktop override: $dest"
+    fi
+    if [ -f "$STATE_DIR/install-manifest.txt" ]; then
+      grep -vxF "$dest" "$STATE_DIR/install-manifest.txt" > "$STATE_DIR/install-manifest.txt.tmp" || true
+      mv "$STATE_DIR/install-manifest.txt.tmp" "$STATE_DIR/install-manifest.txt"
+    fi
+    if have_cmd update-desktop-database; then
+      update-desktop-database "$DATA_HOME/applications" >/dev/null 2>&1 || true
+    fi
+    return 0
+  fi
+
+  local exec_line
+  exec_line="$(grep -m1 '^Exec=' "$src" | cut -d= -f2- || true)"
+  [ -n "$exec_line" ] || die "override: $src has no Exec= line"
+
+  mkdir -p "$DATA_HOME/applications"
+  if [ -f "$dest" ] && ! grep -q '^X-EasySur-Qt-Override=true' "$dest" 2>/dev/null; then
+    mkdir -p "$backup_dir"
+    cp -a "$dest" "$backup"
+  fi
+
+  local envprefix="QT_QPA_PLATFORM=xcb"
+  if [ "$use_qt5" -eq 1 ]; then
+    envprefix="$envprefix QT_QPA_PLATFORMTHEME=qt5ct"
+  else
+    envprefix="$envprefix QT_QPA_PLATFORMTHEME=qt6ct"
+    if qqc2_available; then
+      envprefix="$envprefix QT_QUICK_CONTROLS_STYLE=org.kde.desktop"
+    fi
+  fi
+  if [ -n "$style" ]; then
+    envprefix="$envprefix QT_STYLE_OVERRIDE=$style"
+  fi
+
+  python3 - "$src" "$dest" "$envprefix" <<'PY'
+import sys
+src, dest, envprefix = sys.argv[1:4]
+lines = open(src, encoding="utf-8").read().splitlines()
+out = []
+replaced = False
+for line in lines:
+    if line.startswith("X-EasySur-Qt-Override="):
+        continue
+    if line.startswith("Exec="):
+        out.append(f"Exec=env {envprefix} {line[5:]}")
+        replaced = True
+    else:
+        out.append(line)
+if not replaced:
+    sys.exit("no Exec= line")
+out.append("X-EasySur-Qt-Override=true")
+open(dest, "w", encoding="utf-8").write("\n".join(out) + "\n")
+PY
+
+  record_cli_installed "$dest"
+  if have_cmd update-desktop-database; then
+    update-desktop-database "$DATA_HOME/applications" >/dev/null 2>&1 || true
+  fi
+  msg "desktop override: $dest"
+  msg "launch it from the app menu; X11 titlebar is enabled"
+}
+
+autostart() {
+  local action="${1:-}"
+  case "$action" in
+    enable)
+      mkdir -p "$(dirname "$AUTOSTART_FILE")"
+      cat > "$AUTOSTART_FILE" <<EOF
+[Desktop Entry]
+Type=Application
+Name=EasySur Qt Theme Sync
+Comment=Keep the EasySur Qt palette in sync with the Pantheon GTK theme
+Exec=$SELF watch
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+EOF
+      if [ -f "$STATE_DIR/install-manifest.txt" ] && ! grep -qxF "$AUTOSTART_FILE" "$STATE_DIR/install-manifest.txt"; then
+        echo "$AUTOSTART_FILE" >> "$STATE_DIR/install-manifest.txt"
+      fi
+      msg "autostart enabled: $AUTOSTART_FILE"
+      ;;
+    disable)
+      rm -f "$AUTOSTART_FILE"
+      msg "autostart disabled"
+      ;;
+    *) die "autostart: use enable or disable" ;;
+  esac
+}
+
+x11_global() {
+  local action="${1:-status}"
+  local file="$CONFIG_HOME/environment.d/90-easysur-qt.conf"
+  mkdir -p "$(dirname "$file")"
+  case "$action" in
+    enable)
+      touch "$file"
+      grep -vx 'QT_QPA_PLATFORM=xcb' "$file" > "$file.tmp" || true
+      mv "$file.tmp" "$file"
+      printf 'QT_QPA_PLATFORM=xcb\n' >> "$file"
+      msg "global X11 enabled; re-login (or use run --x11 for the current session)"
+      ;;
+    disable)
+      if [ -f "$file" ]; then
+        grep -vx 'QT_QPA_PLATFORM=xcb' "$file" > "$file.tmp" || true
+        mv "$file.tmp" "$file"
+      fi
+      msg "global X11 disabled; re-login to return to native Wayland"
+      ;;
+    status)
+      if [ -f "$file" ] && grep -qx 'QT_QPA_PLATFORM=xcb' "$file"; then
+        echo "global X11: enabled"
+      else
+        echo "global X11: disabled"
+      fi
+      ;;
+    *) die "x11-global: use enable|disable|status" ;;
+  esac
+}
+
+blur_running() {
+  [ -f "$BLUR_PID" ] && kill -0 "$(cat "$BLUR_PID" 2>/dev/null)" 2>/dev/null
+}
+
+blur_status() {
+  if ! gala_available; then
+    printf 'blur:        unsupported on %s (%s); this bridge is Gala-only\n' "$(detect_de)" "$(compositor_name)"
+    printf 'scope:       GNOME/Mutter/XFCE have no equivalent window-blur request\n'
+    return 0
+  fi
+  if blur_running; then
+    printf 'blur daemon: running (pid %s)\n' "$(cat "$BLUR_PID")"
+  else
+    printf 'blur daemon: stopped\n'
+  fi
+  [ -f "$BLUR_AUTOSTART" ] && echo "autostart:   $BLUR_AUTOSTART" || echo "autostart:   disabled"
+  printf 'scope:       Gala only; X11/XWayland Qt windows (native Wayland Qt has no blur request)\n'
+}
+
+blur_start() {
+  [ -f "$BLUR_DAEMON" ] || die "blur daemon not installed: $BLUR_DAEMON"
+  if ! gala_available; then
+    warn "blur is Gala-only; not starting on $(detect_de)/$(compositor_name)"
+    return 0
+  fi
+  if blur_running; then
+    msg "blur daemon already running (pid $(cat "$BLUR_PID"))"
+    return 0
+  fi
+  [ -n "${DISPLAY:-}" ] || die "blur daemon needs DISPLAY (X11/XWayland)"
+  mkdir -p "$STATE_DIR"
+  nohup python3 "$BLUR_DAEMON" >> "$BLUR_LOG" 2>&1 &
+  echo $! > "$BLUR_PID"
+  sleep 0.5
+  if blur_running; then
+    msg "blur daemon started (pid $(cat "$BLUR_PID"))"
+  else
+    rm -f "$BLUR_PID"
+    warn "blur daemon failed to start; see $BLUR_LOG"
+    tail -5 "$BLUR_LOG" >&2 2>/dev/null || true
+    return 1
+  fi
+}
+
+blur_stop() {
+  if blur_running; then
+    local pid
+    pid="$(cat "$BLUR_PID")"
+    kill "$pid" 2>/dev/null || true
+    for _ in 1 2 3 4 5; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.2
+    done
+    msg "blur daemon stopped"
+  fi
+  rm -f "$BLUR_PID"
+  if [ -f "$BLUR_DAEMON" ] && [ -n "${DISPLAY:-}" ]; then
+    python3 "$BLUR_DAEMON" --clear >/dev/null 2>&1 || true
+  fi
+}
+
+blur_enable() {
+  [ -f "$BLUR_DAEMON" ] || die "blur daemon not installed: $BLUR_DAEMON"
+  if ! gala_available; then
+    warn "blur is Gala-only; skipping autostart on $(detect_de)/$(compositor_name)"
+    return 0
+  fi
+  mkdir -p "$(dirname "$BLUR_AUTOSTART")"
+  cat > "$BLUR_AUTOSTART" <<EOF
+[Desktop Entry]
+Type=Application
+Name=EasySur Qt Blur
+Comment=Ask Gala to blur behind translucent Qt X11 windows
+Exec=$SELF blur start
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+EOF
+  record_cli_installed "$BLUR_AUTOSTART"
+  blur_start
+  msg "blur autostart enabled: $BLUR_AUTOSTART"
+}
+
+blur_disable() {
+  blur_stop
+  rm -f "$BLUR_AUTOSTART"
+  if [ -f "$STATE_DIR/install-manifest.txt" ]; then
+    grep -vxF "$BLUR_AUTOSTART" "$STATE_DIR/install-manifest.txt" > "$STATE_DIR/install-manifest.txt.tmp" || true
+    mv "$STATE_DIR/install-manifest.txt.tmp" "$STATE_DIR/install-manifest.txt"
+  fi
+  msg "blur disabled"
+  warn "windows that are already open keep their blur until restarted (Gala has no X11 blur-remove hint)"
+}
+
+blur_cmd() {
+  local action="${1:-status}"
+  [ $# -gt 0 ] && shift
+  case "$action" in
+    run)
+      gala_available || die "blur is Gala-only; not starting on $(detect_de)/$(compositor_name)"
+      exec python3 "$BLUR_DAEMON" "$@"
+      ;;
+    start) blur_start ;;
+    stop) blur_stop ;;
+    enable) blur_enable ;;
+    disable) blur_disable ;;
+    status) blur_status ;;
+    *) die "blur: use enable|disable|status|run|start|stop" ;;
+  esac
+}
+
+watch() {
+  have_cmd gsettings || die "watch needs gsettings"
+  msg "watching GTK theme/color-scheme (Ctrl-C to stop)"
+  trap 'kill 0' EXIT INT TERM
+  gsettings monitor org.gnome.desktop.interface gtk-theme | while read -r _; do "$SELF" sync; done &
+  gsettings monitor org.gnome.desktop.interface color-scheme | while read -r _; do "$SELF" sync; done &
+  wait
+}
+
+cmd="${1:-help}"
+[ $# -gt 0 ] && shift
+
+case "$cmd" in
+  light|dark) apply_variant "$cmd" ;;
+  toggle)
+    if [ "$(current_variant)" = dark ]; then apply_variant light; else apply_variant dark; fi
+    ;;
+  sync) sync_variant ;;
+  accent) accent_cmd "$@" ;;
+  status) print_status ;;
+  doctor) check_doctor ;;
+  run) launch "$@" ;;
+  x11) launch --x11 -- "$@" ;;
+  override|desktop-override) override_desktop "$@" ;;
+  env) print_env "$@" ;;
+  autostart) autostart "$@" ;;
+  blur) blur_cmd "$@" ;;
+  x11-global) x11_global "$@" ;;
+  watch) watch ;;
+  uninstall)
+    [ -x "$STATE_DIR/uninstall.sh" ] || die "uninstaller not found at $STATE_DIR/uninstall.sh"
+    exec "$STATE_DIR/uninstall.sh"
+    ;;
+  version|--version) echo "EasySur-Qt $VERSION" ;;
+  help|-h|--help) usage ;;
+  *) die "unknown command: $cmd (try: easysur-qt help)" ;;
+esac

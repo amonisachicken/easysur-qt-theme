@@ -1,0 +1,21 @@
+EasySur-Qt
+==========
+
+This project is a Qt port of the EasySur GTK theme's look.
+
+Kvantum theme assets (SVG and kvconfig) are derived from WhiteSur-kde:
+  https://github.com/vinceliuice/WhiteSur-kde
+  Copyright (c) Vince Liuice and contributors
+  Licensed under the GNU General Public License v3.0
+
+Changes made for EasySur-Qt:
+  - renamed the Kvantum themes to EasySur / EasySurDark
+  - EasySur window/base/text colours and qt6ct/qt5ct palettes
+  - dark window surface colours and accent recolouring to #0860f2
+  - metadata/comment updates
+
+The EasySur GTK theme is a separate MIT-licensed project:
+  https://github.com/amonisachicken/easysur-gtk-theme
+
+Because the Kvantum assets above are GPL-3.0, this repository as a whole is
+distributed under GPL-3.0.  See LICENSE.
