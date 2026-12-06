@@ -28,7 +28,8 @@ KDE-app layer without hand-tuning.
 | Gala blur | OK | X11 `_MUTTER_HINTS` daemon |
 | Native Wayland titlebar | Adwaita CSD | platform limitation |
 | Accent variants | OK | default + blue/purple/pink/red/orange/yellow/green/grey |
-| Nord / solid | **Not yet** | not ported |
+| Nord | OK | `scheme nord`; Light/Dark + all accents |
+| Solid | OK | `solid on`; opaque Kvantum variants |
 | Flatpak / Snap / AppImage | Out | sandbox injection not supported |
 
 ## Install readiness checklist

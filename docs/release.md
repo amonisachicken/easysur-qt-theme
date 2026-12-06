@@ -10,6 +10,6 @@ Repository: **https://github.com/amonisachicken/easur-qt-theme** (created).
 4. Run `easysur-qt doctor` on a Pantheon host and smoke-test:
    `easysur-qt run --x11 gwenview`, `easysur-qt run --qt5 qt5ct`,
    `easysur-qt blur status`.
-5. Push the initial commit; tag `v0.6.0` when releasing.
+5. Push the initial commit; tag `v0.7.0` when releasing.
 6. AUR is not accepting new registrations; keep the PKGBUILD for later / other
    distribution packaging instead.

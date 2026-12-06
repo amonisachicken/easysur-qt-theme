@@ -44,6 +44,8 @@ BLUR_PID="$STATE_DIR/blur.pid"
 BLUR_LOG="$STATE_DIR/blur.log"
 BLUR_AUTOSTART="$CONFIG_HOME/autostart/easysur-qt-blur.desktop"
 ACCENT_FILE="$STATE_DIR/accent"
+SCHEME_FILE="$STATE_DIR/scheme"
+SOLID_FILE="$STATE_DIR/solid"
 ACCENT_NAMES="default blue purple pink red orange yellow green grey"
 
 VERSION="$(cat "$STATE_DIR/VERSION" 2>/dev/null || echo "dev")"
@@ -107,6 +109,8 @@ Usage: easysur-qt <command> [options]
   light | dark | toggle     Switch the installed palette/Kvantum variant
   sync                      Follow the current GTK theme (Light/Dark)
   accent [NAME]             Switch accent (default/blue/purple/...); status/list
+  scheme standard|nord      Switch standard/Nord colour scheme
+  solid on|off              Toggle opaque (solid) window/menu mode
   status                    Show the active variant and config paths
   doctor                    Check dependencies and activation
   run [--qt5] [--x11] [--style STYLE] -- CMD [ARGS...]
@@ -163,35 +167,63 @@ current_accent() {
   esac
 }
 
+current_scheme() {
+  local s
+  s="$(cat "$SCHEME_FILE" 2>/dev/null || true)"
+  case "$s" in
+    standard|nord) printf '%s\n' "$s" ;;
+    *) printf 'standard\n' ;;
+  esac
+}
+
+current_solid() {
+  local s
+  s="$(cat "$SOLID_FILE" 2>/dev/null || true)"
+  case "$s" in
+    solid) printf 'solid\n' ;;
+    *) printf 'normal\n' ;;
+  esac
+}
+
 apply_variant() {
-  local variant="$1" p6 p5 theme icon_theme accent suffix scheme_name scheme
-  local base_theme base_scheme
+  local variant="$1" p6 p5 theme icon_theme accent scheme_mode solid suffix
+  local base_theme base_scheme vbase stem scheme_name scheme_path
   accent="$(current_accent)"
+  scheme_mode="$(current_scheme)"
+  solid="$(current_solid)"
   suffix=""
   [ "$accent" = default ] || suffix="-$accent"
+
   case "$variant" in
-    light)
-      if [ "$accent" = default ]; then
-        p6="$QT6_PALETTE_LIGHT"; p5="$QT5_PALETTE_LIGHT"
-      else
-        p6="$QT6CT_DIR/easysur-${accent}-light.conf"
-        p5="$QT5CT_DIR/easysur-${accent}-light.conf"
-      fi
-      base_theme="EasySur"; base_scheme="EasySur"
-      ;;
-    dark)
-      if [ "$accent" = default ]; then
-        p6="$QT6_PALETTE_DARK"; p5="$QT5_PALETTE_DARK"
-      else
-        p6="$QT6CT_DIR/easysur-${accent}-dark.conf"
-        p5="$QT5CT_DIR/easysur-${accent}-dark.conf"
-      fi
-      base_theme="EasySurDark"; base_scheme="EasySurDark"
-      ;;
+    light) vbase="light"; base_theme="EasySur"; base_scheme="EasySur" ;;
+    dark)  vbase="dark";  base_theme="EasySurDark"; base_scheme="EasySurDark" ;;
     *) die "unknown variant: $variant" ;;
   esac
-  theme="${base_theme}${suffix}"
-  scheme_name="${base_scheme}${suffix}"
+
+  local file_parts=()
+  if [ "$scheme_mode" = nord ]; then
+    file_parts+=("nord")
+    scheme_name="${base_scheme}-Nord"
+  else
+    scheme_name="${base_scheme}"
+  fi
+  if [ "$accent" != default ]; then
+    file_parts+=("$accent")
+    scheme_name="${scheme_name}-${accent}"
+  fi
+  stem="easysur"
+  if [ ${#file_parts[@]} -gt 0 ]; then
+    local IFS='-'
+    stem="easysur-${file_parts[*]}"
+  fi
+  p6="$QT6CT_DIR/$stem-$vbase.conf"
+  p5="$QT5CT_DIR/$stem-$vbase.conf"
+
+  theme="${base_theme}"
+  [ "$scheme_mode" = nord ] && theme="${theme}-nord"
+  [ "$accent" != default ] && theme="${theme}${suffix}"
+  [ "$solid" = solid ] && theme="${theme}-solid"
+
   [ -f "$p6" ] || die "palette not installed: $p6 (run ./install.sh first)"
   [ -f "$QT_CONFIG" ] || die "missing qtconfig.py at $QT_CONFIG"
 
@@ -234,18 +266,54 @@ apply_variant() {
     qt_set "$QT5CT_CONF" Appearance icon_theme "$icon_theme"
   fi
 
-  scheme="$DATA_HOME/color-schemes/${scheme_name}.colors"
+  scheme_path="$DATA_HOME/color-schemes/${scheme_name}.colors"
   if [ -f "$KONSOLE_DIR/EasySur.profile" ]; then
     local kprofile="EasySur.profile"
     [ "$variant" = dark ] && kprofile="EasySurDark.profile"
     mkdir -p "$CONFIG_HOME"
     qt_set "$KONSOLERC" "Desktop Entry" DefaultProfile "$kprofile"
   fi
-  if [ -f "$scheme" ] && [ -f "$KDEGLOBALS_TOOL" ]; then
-    python3 "$KDEGLOBALS_TOOL" "$scheme" "$KDEGLOBALS" "$icon_theme"
+  if [ -f "$scheme_path" ] && [ -f "$KDEGLOBALS_TOOL" ]; then
+    python3 "$KDEGLOBALS_TOOL" "$scheme_path" "$KDEGLOBALS" "$icon_theme"
   fi
-  msg "variant: $variant, accent: $accent (Kvantum: $theme)"
+  msg "variant: $variant, accent: $accent, scheme: $scheme_mode, opacity: $solid (Kvantum: $theme)"
   msg "restart running Qt apps to pick it up"
+}
+
+scheme_cmd() {
+  local action="${1:-status}"
+  case "$action" in
+    status) current_scheme ;;
+    standard|nord)
+      mkdir -p "$STATE_DIR"
+      printf '%s\n' "$action" > "$SCHEME_FILE"
+      local v
+      v="$(current_variant)"
+      [ "$v" = unknown ] && v=light
+      apply_variant "$v"
+      ;;
+    *) die "scheme: use standard|nord|status" ;;
+  esac
+}
+
+solid_cmd() {
+  local action="${1:-status}"
+  case "$action" in
+    status) current_solid; return 0 ;;
+    on) action=solid ;;
+    off) action=normal ;;
+  esac
+  case "$action" in
+    normal|solid)
+      mkdir -p "$STATE_DIR"
+      printf '%s\n' "$action" > "$SOLID_FILE"
+      local v
+      v="$(current_variant)"
+      [ "$v" = unknown ] && v=light
+      apply_variant "$v"
+      ;;
+    *) die "solid: use on|off|status" ;;
+  esac
 }
 
 accent_cmd() {
@@ -292,6 +360,8 @@ print_status() {
   printf 'EasySur-Qt %s\n' "$VERSION"
   printf '  variant:      %s\n' "$variant"
   printf '  accent:       %s\n' "$(current_accent)"
+  printf '  scheme:       %s\n' "$(current_scheme)"
+  printf '  opacity:      %s\n' "$(current_solid)"
   printf '  desktop:      %s (%s, %s)\n' "$(detect_de)" "$(compositor_name)" "${XDG_SESSION_TYPE:-unknown}"
   printf '  Kvantum:      %s\n' "${kv6:-unknown}"
   printf '  qt6ct:        %s\n' "$QT6CT_CONF"
@@ -854,6 +924,8 @@ case "$cmd" in
     ;;
   sync) sync_variant ;;
   accent) accent_cmd "$@" ;;
+  scheme) scheme_cmd "$@" ;;
+  solid) solid_cmd "$@" ;;
   status) print_status ;;
   doctor) check_doctor ;;
   run) launch "$@" ;;

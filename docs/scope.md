@@ -20,13 +20,14 @@ This is a Qt-layer companion to EasySur GTK, not a standalone desktop theme.
 ## In scope
 
 - Native distribution packages: Qt 6 and Qt 5 apps, plus KDE apps.
-- Content styling: Kvantum, qt6ct/qt5ct palettes, accents, `kdeglobals`, icon
-  theme, fonts, GTK file dialogs, Konsole profile, Kcalc/Krita-specific handling.
+- Content styling: Kvantum, qt6ct/qt5ct palettes, accents, Nord/solid modes,
+  `kdeglobals`, icon theme, fonts, GTK file dialogs, Konsole profile,
+  Kcalc/Krita-specific handling.
 - Pantheon window integration: Gala X11/XWayland server-side frames via EasySur's
   Metacity assets; per-app or batch X11 overrides where the gradient titlebar
   matters.
 - Gala-only real background blur via `_MUTTER_HINTS`.
-- Light/Dark switching, accent selection, and GTK theme/icon synchronization.
+- Light/Dark switching, accent, Nord, solid, and GTK theme/icon synchronization.
 - Installer, uninstaller, backups, CLI (`easysur-qt`).
 
 ## Out of scope

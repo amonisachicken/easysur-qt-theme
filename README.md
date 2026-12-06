@@ -41,6 +41,8 @@ X11 和 Wayland 窗口边框都是 Adwaita，不承诺 EasySur 标题栏。
 - **Light/Dark 切换**：`easysur-qt light|dark|sync|toggle`；可选的 gsettings 监听。
 - **强调色**：`default/blue/purple/pink/red/orange/yellow/green/grey`，同时切换
   Kvantum、qt6ct/qt5ct 和 KDE 配色；Light/Dark 会保留当前强调色。
+- **Nord / solid**：`easysur-qt scheme nord` 切换到 GTK Nord 调色板；
+  `easysur-qt solid on` 使用不透明 Kvantum 变体。
 - **安装/卸载可回滚**：首次安装保存原始配置，卸载时恢复。
 - **单应用 / KDE 批量 X11 override**：`easysur-qt override kcalc` 给单个应用生成桌面
   启动项；`easysur-qt override --kde` 给所有 `org.kde.*` 应用批量加 X11 启动项。
@@ -257,7 +259,27 @@ easysur-qt accent status
 - KDE `ColorScheme`（例如 `EasySur-purple`）
 
 `easysur-qt light` / `dark` 会保留当前强调色。强调色只作用于 Qt/KDE 侧；GTK 主题的
-强调色仍由 EasySur GTK 自己选择。Nord/solid 变体尚未移植。
+强调色仍由 EasySur GTK 自己选择。
+
+## Nord / solid
+
+```bash
+easysur-qt scheme standard      # 默认
+easysur-qt scheme nord          # Nord 调色板（Light/Dark + 全部强调色）
+easysur-qt solid on             # 不透明窗口/菜单
+easysur-qt solid off            # 恢复半透明
+easysur-qt status               # 显示 accent / scheme / opacity
+```
+
+- **Nord** 使用 EasySur GTK 的 Nord 基础色和 Nord 强调色；Kvantum 会生成
+  `EasySur-nord-<accent>`，palette 是 `easysur-nord-<accent>-light.conf`，KDE
+  scheme 是 `EasySur-Nord-<accent>`。
+- **solid** 在安装时生成 `<theme>-solid` Kvantum 变体：关闭
+  `translucent_windows`、`blurring`、`popup_blurring`，并把窗口/菜单透明度设为 0。
+  palette 和 KDE scheme 不变。
+- `light` / `dark` / `accent` / `scheme` / `solid` 会互相保留当前设置。
+
+![Nord + purple + solid](preview/nord-solid.png)
 
 ## QML / Qt Quick
 
@@ -382,7 +404,9 @@ easysur-qt blur disable    # 停止并清除已有的 blur hint
 - `x11-global enable` 是全局取舍：所有 Qt 应用失去原生 Wayland；不建议和需要
   Wayland 屏幕共享/分数缩放的应用混用。
 - Flatpak / Snap / AppImage 明确不在范围内；只覆盖原生发行版包。
-- Qt 侧已带 9 种强调色；Nord / solid 变体尚未移植；GTK 主题的强调色不会自动同步。
+- Qt 侧已带 9 种强调色 + Nord + solid；GTK 主题的 Nord/强调色不会自动同步。
+- solid 只关闭 Kvantum 的半透明；Gala blur 守护进程仍可运行，但不透明窗口看不到
+  模糊。完全不想跑模糊时用 `easysur-qt blur disable`。
 - KDE Plasma 专属部分（Aurorae、Plasma desktop theme、SDDM）不在本仓库；
   KDE 应用只作为 Qt 应用处理。第一梯队是 Pantheon，GNOME 仅内容兼容。
 - GNOME 下原生 Wayland 使用 Qt Adwaita CSD；GNOME 51 的 X11/XWayland 边框也是

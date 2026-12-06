@@ -96,6 +96,31 @@ for src in "$ROOT"/src/Kvantum/*; do
   record_installed "$KVANTUM_DIR/$theme"
 done
 
+# Solid siblings: same SVG, opaque window/menu config. Kept out of the repo to
+# avoid duplicating every SVG; generated at install time.
+for old_solid in "$KVANTUM_DIR"/*-solid; do
+  [ -d "$old_solid" ] && rm -rf "$old_solid"
+done
+for theme_dir in "$KVANTUM_DIR"/*; do
+  [ -d "$theme_dir" ] || continue
+  base="$(basename "$theme_dir")"
+  case "$base" in *-solid) continue ;; esac
+  solid="$KVANTUM_DIR/$base-solid"
+  rm -rf "$solid"
+  mkdir -p "$solid"
+  cp "$theme_dir/$base.kvconfig" "$solid/$base-solid.kvconfig"
+  ln -s "$theme_dir/$base.svg" "$solid/$base-solid.svg"
+  sed -i \
+    -e 's/^translucent_windows=.*/translucent_windows=false/' \
+    -e 's/^blurring=.*/blurring=false/' \
+    -e 's/^popup_blurring=.*/popup_blurring=false/' \
+    -e 's/^reduce_window_opacity=.*/reduce_window_opacity=0/' \
+    -e 's/^reduce_menu_opacity=.*/reduce_menu_opacity=0/' \
+    -e 's/^blur_translucent=.*/blur_translucent=false/' \
+    "$solid/$base-solid.kvconfig"
+  record_installed "$solid"
+done
+
 # --- qt6ct / qt5ct palettes ---
 for f in "$ROOT"/src/qt6ct/easysur-*.conf; do
   copy_asset "$f" "$QT6CT_DIR/$(basename "$f")"

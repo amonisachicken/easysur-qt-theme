@@ -25,6 +25,34 @@ ACCENTS = {
     "grey": "#8C8C8C",
 }
 
+NORD_LIGHT = dict(
+    window="#f3f4f6", window_text="#1e222a", base="#fbfcfd", text="#2b303b",
+    button="#fbfcfd", button_text="#1e222a", highlight="#5271ad",
+    highlighted_text="#ffffff", link="#4c7bd9", link_visited="#5b6b86",
+    placeholder="#7c8698", tooltip_base="#fbfcfd", tooltip_text="#1e222a",
+    light="#fbfcfd", midlight="#f0f2f5", dark="#b3bccb", mid="#cfd5df",
+    shadow="#b3bccb", alt_base="#f8f9fb",
+)
+NORD_DARK = dict(
+    window="#2b303b", window_text="#d9dce3", base="#252932", text="#d3d7df",
+    button="#343a47", button_text="#d9dce3", highlight="#5271ad",
+    highlighted_text="#ffffff", link="#6f9be0", link_visited="#a2abbc",
+    placeholder="#8994a9", tooltip_base="#252932", tooltip_text="#d9dce3",
+    light="#3d4453", midlight="#383f4d", dark="#1d2025", mid="#262a34",
+    shadow="#1d2025", alt_base="#2a2e39",
+)
+NORD_ACCENTS = {
+    "default": "#5271ad",
+    "blue": "#4c7bd9",
+    "purple": "#b57daa",
+    "pink": "#cd7092",
+    "red": "#c35b65",
+    "orange": "#d0846c",
+    "yellow": "#e4b558",
+    "green": "#82ac5d",
+    "grey": "#8999a9",
+}
+
 DARK = dict(
     window="#333333", window_text="#dedede", base="#242424", text="#dadada",
     button="#3a3a3a", button_text="#dedede", highlight="#0860f2",
@@ -283,25 +311,55 @@ inactiveForeground={c(mix(p['header_fg'], p['header_bg_top'], .4))}
 """
 
 
-def main():
-    for accent, accent_color in ACCENTS.items():
-        suffix = "" if accent == "default" else f"-{accent}"
-        for variant, base in (("light", LIGHT), ("dark", DARK)):
-            p = dict(base, highlight=accent_color)
-            palette = f"easysur-{variant}.conf" if accent == "default" else f"easysur-{accent}-{variant}.conf"
-            write_qtct(ROOT / "src" / "qt6ct" / palette, p, 22)
-            write_qtct(ROOT / "src" / "qt5ct" / palette, p, 21)
+SCHEMES = {
+    "standard": {"light": LIGHT, "dark": DARK, "accents": ACCENTS,
+                 "file": "", "kde": ""},
+    "nord": {"light": NORD_LIGHT, "dark": NORD_DARK, "accents": NORD_ACCENTS,
+             "file": "nord", "kde": "Nord"},
+}
 
-        l = dict(LIGHT, highlight=accent_color, header_bg_top="#f4f4f4", header_bg_bottom="#d9d9d9",
-                 header_bg_backdrop_top="#fafafa", header_fg="#3d3d3d")
-        d = dict(DARK, highlight=accent_color, header_bg_top="#414141", header_bg_bottom="#2e2e2e",
-                 header_bg_backdrop_top="#3a3a3a", header_fg="#fdfdfd")
-        light_name = f"EasySur{suffix}"
-        dark_name = f"EasySurDark{suffix}"
-        (ROOT / "src" / "color-schemes" / f"{light_name}.colors").write_text(
-            colour_scheme(l, False, light_name))
-        (ROOT / "src" / "color-schemes" / f"{dark_name}.colors").write_text(
-            colour_scheme(d, True, dark_name))
+
+def main():
+    for scheme_key, scheme in SCHEMES.items():
+        for accent, accent_color in scheme["accents"].items():
+            file_parts = []
+            if scheme["file"]:
+                file_parts.append(scheme["file"])
+            if accent != "default":
+                file_parts.append(accent)
+            stem = "easysur" + ("-" + "-".join(file_parts) if file_parts else "")
+
+            kde_suffix = ""
+            if scheme["kde"]:
+                kde_suffix += f"-{scheme['kde']}"
+            if accent != "default":
+                kde_suffix += f"-{accent}"
+
+            for variant, base in (("light", scheme["light"]), ("dark", scheme["dark"])):
+                p = dict(base, highlight=accent_color)
+                palette = f"{stem}-{variant}.conf"
+                write_qtct(ROOT / "src" / "qt6ct" / palette, p, 22)
+                write_qtct(ROOT / "src" / "qt5ct" / palette, p, 21)
+
+            if scheme_key == "nord":
+                header_light = dict(header_bg_top="#e9ecf1", header_bg_bottom="#d3d9e3",
+                                    header_bg_backdrop_top="#f0f3f6", header_fg="#2b303b")
+                header_dark = dict(header_bg_top="#3a4150", header_bg_bottom="#262a34",
+                                   header_bg_backdrop_top="#343a47", header_fg="#d9dce3")
+            else:
+                header_light = dict(header_bg_top="#f4f4f4", header_bg_bottom="#d9d9d9",
+                                    header_bg_backdrop_top="#fafafa", header_fg="#3d3d3d")
+                header_dark = dict(header_bg_top="#414141", header_bg_bottom="#2e2e2e",
+                                   header_bg_backdrop_top="#3a3a3a", header_fg="#fdfdfd")
+
+            l = dict(scheme["light"], highlight=accent_color, **header_light)
+            d = dict(scheme["dark"], highlight=accent_color, **header_dark)
+            light_name = f"EasySur{kde_suffix}"
+            dark_name = f"EasySurDark{kde_suffix}"
+            (ROOT / "src" / "color-schemes" / f"{light_name}.colors").write_text(
+                colour_scheme(l, False, light_name))
+            (ROOT / "src" / "color-schemes" / f"{dark_name}.colors").write_text(
+                colour_scheme(d, True, dark_name))
     print("done")
 
 

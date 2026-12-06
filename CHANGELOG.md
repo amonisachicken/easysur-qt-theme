@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0
+
+- Added **Nord** scheme: Nord base colours, Nord accent palette and Kvantum
+  `EasySur-nord-*` variants for Light/Dark and all nine accents.
+- Added **solid** mode: install-time `<theme>-solid` Kvantum siblings with
+  translucency and blur disabled; palettes/KDE schemes are unchanged.
+- New CLI: `scheme standard|nord`, `solid on|off|status`; `accent`, `light`,
+  `dark` and `sync` preserve scheme/solid state.
+- Added `preview/nord-solid.png` (GNOME/Mutter headless, Nord + purple + solid).
+
 ## 0.6.0
 
 - Qt5: `kvantum-qt5`/`qt5ct` style is enforced when available; added
